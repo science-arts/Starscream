@@ -109,8 +109,14 @@ public class FoundationTransport: NSObject, Transport, StreamDelegate {
          under load.
          */
         syncOnWorkQueue {
-            // Skip if already disconnected
-            guard isOpen else { return }
+            // Skip if already disconnected. isOpen only becomes true once
+            // the CFStream handshake (and, with cert pinning, trust
+            // evaluation) completes, so checking it here would silently
+            // skip teardown — leaking the streams — if disconnect() is
+            // called while a connection attempt is still in flight.
+            // Stream presence is the accurate "is there anything to tear
+            // down" signal, matching the check write() already uses.
+            guard inputStream != nil || outputStream != nil else { return }
 
             if let stream = inputStream {
                 stream.delegate = nil
@@ -223,16 +229,30 @@ public class FoundationTransport: NSObject, Transport, StreamDelegate {
                 let (trust, domain) = getSecurityData()
                 if let pinner = certPinner, let trust = trust {
                     pinner.evaluateTrust(trust: trust, domain:  domain, completion: { [weak self] (state) in
-                        switch state {
-                        case .success:
-                            self?.isOpen = true
-                            self?.delegate?.connectionChanged(state: .connected)
-                        case .failed(let error):
-                            self?.delegate?.connectionChanged(state: .failed(error))
+                        guard let self = self else { return }
+                        // evaluateTrust's completion can run on an arbitrary
+                        // queue, well after openCompleted fired, and
+                        // disconnect() may have already torn the streams
+                        // down in the meantime. Check on workQueue so we
+                        // don't resurrect isOpen / report .connected (or
+                        // .failed) for a transport that's already been
+                        // disconnected.
+                        self.syncOnWorkQueue {
+                            guard self.inputStream != nil, self.outputStream != nil else { return }
+                            switch state {
+                            case .success:
+                                self.isOpen = true
+                                self.delegate?.connectionChanged(state: .connected)
+                            case .failed(let error):
+                                self.delegate?.connectionChanged(state: .failed(error))
+                            }
                         }
-                        
                     })
-                } else {
+                } else if inputStream != nil && outputStream != nil {
+                    // Already on workQueue here (CFStream delegate
+                    // callbacks are delivered on workQueue), so a plain
+                    // presence check is enough — no need to re-enter
+                    // syncOnWorkQueue.
                     isOpen = true
                     delegate?.connectionChanged(state: .connected)
                 }

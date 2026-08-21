@@ -36,6 +36,7 @@
 		8A906E3D2208BD9B0015057D /* Compression.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A906E3C2208BD9B0015057D /* Compression.swift */; };
 		8A906E3F2208C7E80015057D /* WSCompression.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A906E3E2208C7E80015057D /* WSCompression.swift */; };
 		8ABD4470224C036A00FB8370 /* Data+Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ABD446F224C036A00FB8370 /* Data+Extensions.swift */; };
+		B8852D8430383AC600DE96D4 /* FoundationTransportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8852D8330383AC600DE96D4 /* FoundationTransportTests.swift */; };
 		BBB5ABE8215E2217005B48B6 /* WebSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB5ABE4215E2217005B48B6 /* WebSocket.swift */; };
 		FC7E667D2B90B3AD00881886 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = FC7E667C2B90B3AD00881886 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
@@ -79,6 +80,7 @@
 		8A906E3C2208BD9B0015057D /* Compression.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Compression.swift; path = Compression/Compression.swift; sourceTree = "<group>"; };
 		8A906E3E2208C7E80015057D /* WSCompression.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = WSCompression.swift; path = Compression/WSCompression.swift; sourceTree = "<group>"; };
 		8ABD446F224C036A00FB8370 /* Data+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Data+Extensions.swift"; sourceTree = "<group>"; };
+		B8852D8330383AC600DE96D4 /* FoundationTransportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoundationTransportTests.swift; sourceTree = "<group>"; };
 		BBB5ABE4215E2217005B48B6 /* WebSocket.swift */ = {isa = PBXFileReference; fileEncoding = 4; indentWidth = 4; lastKnownFileType = sourcecode.swift; name = WebSocket.swift; path = Starscream/WebSocket.swift; sourceTree = "<group>"; tabWidth = 4; };
 		D32BE25A5AD228CDA621B623 /* FoundationTransportConcurrencyTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FoundationTransportConcurrencyTests.swift; path = StarscreamTests/FoundationTransportConcurrencyTests.swift; sourceTree = "<group>"; };
 		D88EAF811ED4DFD3004FE2C3 /* libz.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libz.tbd; path = usr/lib/libz.tbd; sourceTree = SDKROOT; };
@@ -179,6 +181,7 @@
 				8A7A719421FFB2E30061166D /* FuzzingTests.swift */,
 				8A7A719721FFB4280061166D /* MockTransport.swift */,
 				8A7A719A2200C6DE0061166D /* MockServer.swift */,
+				B8852D8330383AC600DE96D4 /* FoundationTransportTests.swift */,
 				D32BE25A5AD228CDA621B623 /* FoundationTransportConcurrencyTests.swift */,
 			);
 			path = Tests;
@@ -353,6 +356,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B8852D8430383AC600DE96D4 /* FoundationTransportTests.swift in Sources */,
 				5CF1D064225055760081C8A8 /* Data+Extensions.swift in Sources */,
 				8A7A719C220248330061166D /* MockServer.swift in Sources */,
 				8A7A719921FFB4650061166D /* MockTransport.swift in Sources */,
