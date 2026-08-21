@@ -31,7 +31,7 @@ public enum FoundationTransportError: Error {
 public class FoundationTransport: NSObject, Transport, StreamDelegate {
     private weak var delegate: TransportEventClient?
     private let workQueue = DispatchQueue(label: "com.vluxe.starscream.websocket", attributes: [])
-    private let disconnectSemaphore = DispatchSemaphore(value: 1)
+    private let workQueueKey = DispatchSpecificKey<Void>()
     private var inputStream: InputStream?
     private var outputStream: OutputStream?
     private var isOpen = false
@@ -45,12 +45,22 @@ public class FoundationTransport: NSObject, Transport, StreamDelegate {
     
     public init(streamConfiguration: ((InputStream, OutputStream) -> Void)? = nil) {
         super.init()
+        workQueue.setSpecific(key: workQueueKey, value: ())
         onConnect = streamConfiguration
     }
     
     deinit {
-        inputStream?.delegate = nil
-        outputStream?.delegate = nil
+        // Mirrors disconnect(): CF*StreamSetDispatchQueue keeps the streams
+        // scheduled on workQueue independently of Swift's own reference
+        // counting, and Stream.delegate is unowned(unsafe). If this
+        // instance is released while still connected without an explicit
+        // disconnect(), the streams stay scheduled and can message this
+        // (now freed) delegate from workQueue — an EXC_BAD_ACCESS in
+        // objc_retain/objc_release. Tearing down here, serialized the same
+        // way as disconnect(), closes that gap.
+        syncOnWorkQueue {
+            tearDownStreamsIfNeeded()
+        }
     }
     
     public func connect(url: URL, timeout: Double = 10, certificatePinning: CertificatePinning? = nil) {
@@ -97,15 +107,33 @@ public class FoundationTransport: NSObject, Transport, StreamDelegate {
     
     public func disconnect() {
         /*
-         Acquire semaphore to ensure thread-safe execution.
-         Only one thread can execute disconnect() at a time.
+         Detach and close the streams on workQueue, the same queue their
+         CFStream read/write/error events are delivered on. Running the
+         teardown here guarantees any event already queued or in-flight
+         on workQueue completes before the streams are detached/closed —
+         this is what previously caused use-after-free crashes when
+         RunLoop's event delivery raced against disconnect(). It replaces
+         the fixed-duration sleep this method used to rely on, which
+         could not guarantee the in-flight event had actually finished
+         under load.
          */
-        disconnectSemaphore.wait()
-        defer { disconnectSemaphore.signal() }
-        
-        // Skip if already disconnected
-        guard isOpen else { return }
-        
+        syncOnWorkQueue {
+            tearDownStreamsIfNeeded()
+        }
+    }
+
+    /// Must be called already serialized on workQueue (via syncOnWorkQueue).
+    /// Shared by disconnect() and deinit so both tear the streams down the
+    /// same way.
+    private func tearDownStreamsIfNeeded() {
+        // Skip if already disconnected. isOpen only becomes true once the
+        // CFStream handshake (and, with cert pinning, trust evaluation)
+        // completes, so checking it here would silently skip teardown —
+        // leaking the streams — if this runs while a connection attempt is
+        // still in flight. Stream presence is the accurate "is there
+        // anything to tear down" signal, matching the check write() uses.
+        guard inputStream != nil || outputStream != nil else { return }
+
         if let stream = inputStream {
             stream.delegate = nil
             CFReadStreamSetDispatchQueue(stream, nil)
@@ -116,40 +144,44 @@ public class FoundationTransport: NSObject, Transport, StreamDelegate {
             CFWriteStreamSetDispatchQueue(stream, nil)
             stream.close()
         }
-        
-        /*
-         Wait for pending RunLoop events to complete.
-         This prevents use-after-free crashes when RunLoop tries to
-         access streams after they've been deallocated.
-         */
-        Thread.sleep(forTimeInterval: 0.1)
-        
+
         isOpen = false
         outputStream = nil
         inputStream = nil
     }
-    
+
     public func register(delegate: TransportEventClient) {
         self.delegate = delegate
     }
-    
+
     public func write(data: Data, completion: @escaping ((Error?) -> ())) {
-        guard let outStream = outputStream else {
-            completion(FoundationTransportError.invalidOutputStream)
-            return
-        }
-        var total = 0
-        let buffer = UnsafeRawPointer((data as NSData).bytes).assumingMemoryBound(to: UInt8.self)
-        //NOTE: this might need to be dispatched to the work queue instead of being written inline. TBD.
-        while total < data.count {
-            let written = outStream.write(buffer, maxLength: data.count)
-            if written < 0 {
-                completion(FoundationTransportError.invalidOutputStream)
-                return
+        let error: Error? = syncOnWorkQueue {
+            guard let outStream = outputStream else {
+                return FoundationTransportError.invalidOutputStream
             }
-            total += written
+
+            var total = 0
+            let buffer = UnsafeRawPointer((data as NSData).bytes).assumingMemoryBound(to: UInt8.self)
+            while total < data.count {
+                let written = outStream.write(buffer, maxLength: data.count)
+                if written < 0 {
+                    return FoundationTransportError.invalidOutputStream
+                }
+                total += written
+            }
+            return nil
         }
-        completion(nil)
+
+        // The completion may call disconnect(), so invoke it outside the
+        // serialized stream operation to avoid re-entrant locking.
+        completion(error)
+    }
+
+    private func syncOnWorkQueue<T>(_ block: () -> T) -> T {
+        if DispatchQueue.getSpecific(key: workQueueKey) != nil {
+            return block()
+        }
+        return workQueue.sync(execute: block)
     }
     
     private func getSecurityData() -> (SecTrust?, String?) {
@@ -212,16 +244,30 @@ public class FoundationTransport: NSObject, Transport, StreamDelegate {
                 let (trust, domain) = getSecurityData()
                 if let pinner = certPinner, let trust = trust {
                     pinner.evaluateTrust(trust: trust, domain:  domain, completion: { [weak self] (state) in
-                        switch state {
-                        case .success:
-                            self?.isOpen = true
-                            self?.delegate?.connectionChanged(state: .connected)
-                        case .failed(let error):
-                            self?.delegate?.connectionChanged(state: .failed(error))
+                        guard let self = self else { return }
+                        // evaluateTrust's completion can run on an arbitrary
+                        // queue, well after openCompleted fired, and
+                        // disconnect() may have already torn the streams
+                        // down in the meantime. Check on workQueue so we
+                        // don't resurrect isOpen / report .connected (or
+                        // .failed) for a transport that's already been
+                        // disconnected.
+                        self.syncOnWorkQueue {
+                            guard self.inputStream != nil, self.outputStream != nil else { return }
+                            switch state {
+                            case .success:
+                                self.isOpen = true
+                                self.delegate?.connectionChanged(state: .connected)
+                            case .failed(let error):
+                                self.delegate?.connectionChanged(state: .failed(error))
+                            }
                         }
-                        
                     })
-                } else {
+                } else if inputStream != nil && outputStream != nil {
+                    // Already on workQueue here (CFStream delegate
+                    // callbacks are delivered on workQueue), so a plain
+                    // presence check is enough — no need to re-enter
+                    // syncOnWorkQueue.
                     isOpen = true
                     delegate?.connectionChanged(state: .connected)
                 }
