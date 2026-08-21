@@ -415,32 +415,32 @@ class FoundationTransportTests: XCTestCase {
     /// grabs the streams through the `streamConfiguration` hook and checks their state once the
     /// transport is gone. A released transport must leave no stream open — an open stream is still
     /// scheduled on the work queue and still holds an `unowned(unsafe)` pointer to freed memory.
-//    func testReleasingATransportClosesItsStreams() {
-//        var captured: (input: InputStream, output: OutputStream)?
-//
-//        autoreleasepool {
-//            let doomed = FoundationTransport(streamConfiguration: { input, output in
-//                captured = (input, output)
-//            })
-//            let recorder = TransportEventRecorder()
-//            doomed.register(delegate: recorder)
-//
-//            let connected = expectation(description: "transport reported .connected")
-//            connected.assertForOverFulfill = false
-//            recorder.onState = { state in
-//                if case .connected = state { connected.fulfill() }
-//            }
-//
-//            doomed.connect(url: serverURL, timeout: 5)
-//            wait(for: [connected], timeout: 10)
-//            recorder.onState = nil
-//            // `doomed` goes out of scope here while both streams are open and scheduled.
-//        }
-//
-//        XCTAssertNotNil(captured, "streamConfiguration never ran")
-//        assertClosed(captured?.input, named: "input")
-//        assertClosed(captured?.output, named: "output")
-//    }
+    func testReleasingATransportClosesItsStreams() {
+        var captured: (input: InputStream, output: OutputStream)?
+
+        autoreleasepool {
+            let doomed = FoundationTransport(streamConfiguration: { input, output in
+                captured = (input, output)
+            })
+            let recorder = TransportEventRecorder()
+            doomed.register(delegate: recorder)
+
+            let connected = expectation(description: "transport reported .connected")
+            connected.assertForOverFulfill = false
+            recorder.onState = { state in
+                if case .connected = state { connected.fulfill() }
+            }
+
+            doomed.connect(url: serverURL, timeout: 5)
+            wait(for: [connected], timeout: 10)
+            recorder.onState = nil
+            // `doomed` goes out of scope here while both streams are open and scheduled.
+        }
+
+        XCTAssertNotNil(captured, "streamConfiguration never ran")
+        assertClosed(captured?.input, named: "input")
+        assertClosed(captured?.output, named: "output")
+    }
 
     private func assertClosed(_ stream: Stream?, named name: String,
                               file: StaticString = #file, line: UInt = #line) {

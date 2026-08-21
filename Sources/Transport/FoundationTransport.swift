@@ -50,8 +50,17 @@ public class FoundationTransport: NSObject, Transport, StreamDelegate {
     }
     
     deinit {
-        inputStream?.delegate = nil
-        outputStream?.delegate = nil
+        // Mirrors disconnect(): CF*StreamSetDispatchQueue keeps the streams
+        // scheduled on workQueue independently of Swift's own reference
+        // counting, and Stream.delegate is unowned(unsafe). If this
+        // instance is released while still connected without an explicit
+        // disconnect(), the streams stay scheduled and can message this
+        // (now freed) delegate from workQueue — an EXC_BAD_ACCESS in
+        // objc_retain/objc_release. Tearing down here, serialized the same
+        // way as disconnect(), closes that gap.
+        syncOnWorkQueue {
+            tearDownStreamsIfNeeded()
+        }
     }
     
     public func connect(url: URL, timeout: Double = 10, certificatePinning: CertificatePinning? = nil) {
@@ -109,30 +118,36 @@ public class FoundationTransport: NSObject, Transport, StreamDelegate {
          under load.
          */
         syncOnWorkQueue {
-            // Skip if already disconnected. isOpen only becomes true once
-            // the CFStream handshake (and, with cert pinning, trust
-            // evaluation) completes, so checking it here would silently
-            // skip teardown — leaking the streams — if disconnect() is
-            // called while a connection attempt is still in flight.
-            // Stream presence is the accurate "is there anything to tear
-            // down" signal, matching the check write() already uses.
-            guard inputStream != nil || outputStream != nil else { return }
-
-            if let stream = inputStream {
-                stream.delegate = nil
-                CFReadStreamSetDispatchQueue(stream, nil)
-                stream.close()
-            }
-            if let stream = outputStream {
-                stream.delegate = nil
-                CFWriteStreamSetDispatchQueue(stream, nil)
-                stream.close()
-            }
-
-            isOpen = false
-            outputStream = nil
-            inputStream = nil
+            tearDownStreamsIfNeeded()
         }
+    }
+
+    /// Must be called already serialized on workQueue (via syncOnWorkQueue).
+    /// Shared by disconnect() and deinit so both tear the streams down the
+    /// same way.
+    private func tearDownStreamsIfNeeded() {
+        // Skip if already disconnected. isOpen only becomes true once the
+        // CFStream handshake (and, with cert pinning, trust evaluation)
+        // completes, so checking it here would silently skip teardown —
+        // leaking the streams — if this runs while a connection attempt is
+        // still in flight. Stream presence is the accurate "is there
+        // anything to tear down" signal, matching the check write() uses.
+        guard inputStream != nil || outputStream != nil else { return }
+
+        if let stream = inputStream {
+            stream.delegate = nil
+            CFReadStreamSetDispatchQueue(stream, nil)
+            stream.close()
+        }
+        if let stream = outputStream {
+            stream.delegate = nil
+            CFWriteStreamSetDispatchQueue(stream, nil)
+            stream.close()
+        }
+
+        isOpen = false
+        outputStream = nil
+        inputStream = nil
     }
 
     public func register(delegate: TransportEventClient) {
